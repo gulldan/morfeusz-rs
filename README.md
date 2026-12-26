@@ -1,86 +1,131 @@
-# Morfeusz Rust Port
+**English** · [Русский](README.ru.md)
 
-> **A Rust rewrite of [Morfeusz](https://morfeusz.sgjp.pl/), the morphological
-> analyzer and generator for Polish** by SGJP (*Zespół Słownika gramatycznego
-> języka polskiego*) / IPI PAN — original C++ source at
-> <https://github.com/sgjp/morfeusz> (mirror of
-> <http://git.nlp.ipipan.waw.pl/SGJP/Morfeusz>).
->
-> This is an independent, clean reimplementation in Rust that reads the **same
-> official SGJP binary dictionaries** and is **byte-for-byte identical** to the
-> reference C++ analyzer and generator (verified on 113M+ interpretations across
-> four Polish corpora). It is **not** affiliated with or endorsed by SGJP; all
-> credit for Morfeusz, its algorithm, tagset, and dictionaries belongs to the
-> original authors. Dictionaries remain under their own SGJP licenses.
+# Morfeusz in Rust
 
-This workspace is the Rust rewrite of the existing C++ Morfeusz
-implementation. The layout follows the same separation used by projects such
-as Polars: a Rust core crate owns the data model and algorithms, while language
-bindings stay in dedicated crates.
+Analyse Polish words and generate inflected forms with the official SGJP
+binary dictionaries. For example, the analyzer maps **zażółć** to the lemma
+**zażółcić** and identifies the second-person singular imperative. The
+generator can go back from that lemma and grammatical tag to the original word.
 
-## Status — parity-verified rewrite
+This is an independent Rust port of [Morfeusz](https://morfeusz.sgjp.pl/)
+by SGJP and IPI PAN. The Rust core uses only the standard library.
+The project compared the analyzer's output with the [C++ implementation](https://github.com/sgjp/morfeusz)
+across **113,290,407 interpretations** in four Polish corpora. The recorded
+outputs matched byte for byte. The scope and performance costs are below.
 
-The analyzer **and** generator are fully ported to Rust as an independent
-library/service/bindings complex next to the untouched C++ tree: native binary
-`*.dict` reading, the VLength1/VLength2 FSA traversal, the segmentation-rules
-runtime, orthographic case handling, the `InflexionGraph` (node minimization /
-topological numbering), `ign` separator splitting, the legacy C ABI
-(`libmorfeusz2` + `morfeusz2.h`), the PyO3 `morfeusz2` extension, the CLI
-binaries, and the JSONL service. The Rust core crate is **zero-dependency**
-(std only); allocators and the thread pool live only in the binary crates.
+[CLI tests](cli/tests/cli_smoke.rs) · [Python bindings](python/README.md) · [Corpus comparison](morfeusz-rs/tests/diff_corpus/corpora_diff.sh)
 
-**Behavioral parity is byte-for-byte, not approximate.** The Rust output is
-identical to the C++ reference on **113,290,407 interpretations across four
-diverse corpora** (`tests/diff_corpus/corpora_diff.sh`), in serial and at every
-thread count, plus **230 passing workspace tests** and the shared
-`tests/analyzer` / `tests/generator` fixture suite. Five real bugs that only
-surfaced on the real dictionary were found and fixed along the way (default
-`aggl`, conditional-case weak-path pruning, edge dedup by group identity, the
-faithful `InflexionGraph` port, and Morfeusz's own 1:1 case tables — Turkish
-`İ` etc. — which differ from Unicode casing).
+## Try the CLI with an included test dictionary
 
-### Test data
+Use a stable Rust toolchain and a native C build toolchain. This test builds
+the analyzer and checks the output for the digit `7` using a
+[small binary fixture](morfeusz-rs/tests/fixtures/binary/). It needs no full
+SGJP dictionary or C++ checkout.
 
-All parity and performance numbers use the real **SGJP** binary dictionary
-(`morfeusz2-dictionary-sgjp`, ~7M forms; `sgjp-a.dict` analyzer + `sgjp-s.dict`
-generator) and these public Polish corpora:
+```sh
+git clone https://github.com/gulldan/morfeusz-rs.git
+cd morfeusz-rs
+cargo test --locked -p morfeusz-cli --test cli_smoke analyzer_binary_prints_legacy_rows
+```
 
-| corpus  | lines     | source                                                |
-|---------|-----------|-------------------------------------------------------|
-| nkjp    | 8,964     | National Corpus of Polish sample                      |
-| msmarco | 300,000   | MS MARCO (Polish)                                     |
-| c4pl    | 400,000   | C4 / Common Crawl (Polish)                            |
-| wiki_pl | 1,500,000 | Polish Wikipedia (HF `wikimedia/wikipedia` 20231101.pl) |
+Look for a passing test. The [assertion](cli/tests/cli_smoke.rs) checks the
+row `[0,1,7,7,dig,_,_]` followed by a blank line.
 
-`tests/diff_corpus/download_corpora.py` fetches them into `/tmp/bench`.
+## Analyse Polish text
 
-### Hardware
+Obtain the `morfeusz2-dictionary-sgjp` dictionaries from the
+[Morfeusz project](https://morfeusz.sgjp.pl/). Place `sgjp-a.dict` (analysis)
+and `sgjp-s.dict` (generation) in a directory named `dict` at the repository root.
+The test fixtures cover a few special cases. Use the full dictionaries for real text.
 
-Absolute timings are machine-specific. The current tables were measured on:
+```sh
+cargo build --locked --release -p morfeusz-cli
+printf 'Ala ma kota\n' | ./target/release/morfeusz_analyzer --dict sgjp --dict-dir ./dict
+printf 'zażółcić\n' | ./target/release/morfeusz_generator --dict sgjp --dict-dir ./dict
+```
 
-| component | value |
-|-----------|-------|
-| CPU | AMD Ryzen 9 7950X, 16 cores / 32 threads |
-| RAM | 124 GiB |
-| C++ CLI build | upstream C++ source, `-O3 -DNDEBUG` |
-| Rust CLI build | `--release`, thin-LTO, PGO |
-| Rust Python build | `maturin develop --release` |
-| allocator | mimalloc in the CLI/Python crates |
+The analyzer reads one line at a time. It can return multiple interpretations
+for a word. Add `--threads 0` to use all available worker threads.
+Serial mode uses less memory.
 
-C++ reference comparisons can be reproduced locally when the upstream C++
-binaries are available under `build-cpp-ref-O2/`.
+## Python
 
-## Results
+The package name is `morfeusz2-rs`. The import name is `morfeusz2_rs`, so
+it can coexist with the official `morfeusz2`. To install from this checkout
+with [uv](https://docs.astral.sh/uv/), run the following from the repository root.
 
-All correctness rows are **byte-identical** to the checked reference output. The
-current Rust build includes the bounded positive word-template cache for
-repeated word analyses; it changes performance only, not API shape or results.
+```sh
+uv venv --python 3.12
+uv pip install ./python
+```
 
-### CLI — C++ reference vs current Rust
+Save this as `example.py`. On macOS or Linux, run
+`uv run --no-project --python .venv/bin/python python example.py`. On Windows,
+use `.venv/Scripts/python.exe` as the interpreter path.
 
-README-style full-corpus run with the original C++ implementation and the
-current Rust implementation on the same machine. The Rust parallel rows use
-`--threads 0`, which resolves to 32 worker threads on this host.
+```python
+import morfeusz2_rs as morfeusz2
+
+m = morfeusz2.Morfeusz(dict_name="sgjp", dict_path="./dict")
+print(m.analyse("zażółć"))
+```
+
+The [SGJP integration test](python/tests/test_real_sgjp.py) checks that
+the analysis includes this interpretation. The first two numbers identify
+the start and end nodes in the analysis graph.
+
+```text
+(0, 1, ("zażółć", "zażółcić", "impt:sg:sec:perf", [], []))
+```
+
+The same test checks generation using the tag ID for `impt:sg:sec:perf`.
+Results can vary with the dictionary edition.
+
+- [Release v1.99.15](https://github.com/gulldan/morfeusz-rs/releases/tag/v1.99.15)
+  includes CPython 3.9+ abi3 wheels for Linux x86_64 and arm64, macOS arm64
+  and Windows x86_64, plus a source archive. To use a downloaded wheel,
+  pass its path to `uv pip install`.
+- [Python build settings](python/pyproject.toml) use maturin. To build wheels
+  locally, run `uvx maturin build --release -m python/Cargo.toml`. For editable
+  installs, activate the environment, enter `python/` and run
+  `uvx maturin develop --release`. Free-threaded CPython 3.14t requires
+  a wheel built for that interpreter.
+- `analyse()` releases the Python interpreter lock while Rust performs the
+  analysis. Give each thread its own `Morfeusz` instance. For multiple texts,
+  `analyse_many(texts)` returns one list per input in the original order.
+
+## Compatibility and project layout
+
+| Interface | What to inspect |
+| --- | --- |
+| [Rust core](morfeusz-rs/) | Binary dictionary reader, VLength1/VLength2 automata, segmentation rules, case tables, inflection graph and analysis cache |
+| [CLI](cli/) | `morfeusz_analyzer` and `morfeusz_generator` with [command-line tests](cli/tests/cli_smoke.rs) |
+| [Python](python/) | Analysis tuples, generation, graph and tag expansion, `_Morfeusz`, `MorphInterpretation`, `IdResolver` and `ResultsIterator`. See [parity tests](python/tests/test_python_parity.py). |
+| [C ABI](capi/include/morfeusz2_c.h) | Legacy `libmorfeusz2` interface and [link tests](capi/tests/c_link_smoke.rs) |
+| [C++11 wrapper](capi/include/morfeusz2.h) | Source compatibility for instance creation, iteration, generation, IDs, metadata, options and dictionary search paths. See the [header tests](capi/tests/header_contract.rs). |
+| [Service](service/) | One JSON record per line over standard input and output |
+| [Builder](builder/) | Dictionary-building tools used by the tests |
+
+The corpus comparison covers **analyzer output**. Generation and API behavior
+have separate [generator fixtures](tests/generator/) and integration tests.
+Check application-specific calls and dictionary versions before migrating.
+The original C++ code and complete SGJP dictionaries are separate downloads.
+
+## Recorded results
+
+The four inputs were a sample from the National Corpus of Polish (8,964 lines),
+Polish MS MARCO (300,000), Polish C4 (400,000) and Polish Wikipedia
+(`wikimedia/wikipedia`, 20231101.pl, 1,500,000). The timing tables cover the
+last three. The reference machine had an AMD Ryzen 9 7950X, 16 cores, 32 hardware
+threads and 124 GiB RAM. These are historical measurements on that host.
+
+<details>
+<summary>CLI throughput, peak memory and output comparison</summary>
+
+The C++ build used `-O3 -DNDEBUG`. The Rust release build used thin LTO,
+profile-guided optimization and mimalloc. Timing runs sent output to
+`/dev/null`. Separate runs compared full output. Parallel runs use more
+memory because each worker has its own state and cache.
 
 | corpus (lines)   | stack              | time   | lines/s | vs C++ | peak RSS | output |
 |------------------|--------------------|--------|---------|--------|----------|--------|
@@ -94,21 +139,13 @@ current Rust implementation on the same machine. The Rust parallel rows use
 |                  | Rust, 1 thread     | 20.30s | 73,898  | 2.70x  | 52.9 MB  | identical |
 |                  | Rust, 32 threads   | 7.47s  | 200,754 | 7.34x  | 354.8 MB | identical |
 
-The timing rows redirect analyzer output to `/dev/null`. Byte identity was
-checked separately with streaming SHA-256 over full stdout; Rust matches the C++
-reference on all three full corpora above, in both serial and 32-thread modes.
-The 32-thread RSS is the opt-in cost of per-worker analyzer state and caches;
-serial/default mode stays much smaller and is the best mode for embedded or
-memory-sensitive use.
+</details>
 
-### Python bindings — current PyO3 throughput
+<details>
+<summary>Python throughput on 200,000 lines per corpus</summary>
 
-The Python extension uses the same Rust core as the CLI. Its throughput is lower
-than the CLI because Python still has to allocate lists/tuples and format Python
-objects.
-
-README-style dump mode: high-level `Morfeusz(...).analyse()` tuples serialized
-to stdout on 200k-line subsets.
+With the tuples from `analyse()` serialized to standard output, the project
+reported these measurements for the release build of the PyO3 extension.
 
 | corpus  | time   | lines/s | peak RSS | output |
 |---------|--------|---------|----------|--------|
@@ -116,8 +153,7 @@ to stdout on 200k-line subsets.
 | c4pl    | 15.15s | 13,198  | 162.7 MB | identical |
 | wiki_pl | 13.74s | 14,554  | 137.9 MB | identical |
 
-Pure `analyse()` loop mode: Python tuples are still built, but no giant dump is
-written.
+The loop below still built Python tuples but skipped serialization.
 
 | corpus  | time   | lines/s |
 |---------|--------|---------|
@@ -125,121 +161,41 @@ written.
 | c4pl    | 7.66s  | 26,096  |
 | wiki_pl | 6.90s  | 28,979  |
 
-The Rust `morfeusz2_rs` module remains a **drop-in API replacement** (same
-`Morfeusz(...).analyse()` tuples, generator, DAG/tag expansion, low-level
-`_Morfeusz`, `MorphInterpretation`, `IdResolver`, `ResultsIterator`), builds an
-abi3 wheel via `maturin`, supports free-threaded (no-GIL) CPython 3.14, and
-keeps identical Python-level output.
+On the reported workloads, `analyse_many` ran about 2.3–3.1× faster than the
+serial loop with the interpreter lock. On free-threaded CPython 3.14t,
+50,000 C4 lines took 0.46 s in a batch and 3.0 s serially. The
+[parallel check](morfeusz-rs/tests/diff_corpus/py_parallel_check.py)
+checks ordering and equality before timing.
 
-### Drop-in replacement for the official `morfeusz2`
+</details>
 
-To avoid clobbering the upstream SGJP binding, this package installs under a
-**different name** and therefore coexists with it — installing one does not
-overwrite the other:
+## Repeating the corpus comparison
 
-| | official | this project |
-|---|---|---|
-| PyPI / wheel name | `morfeusz2` | **`morfeusz2-rs`** |
-| import name | `morfeusz2` | **`morfeusz2_rs`** |
-
-The public API is identical, so you swap it in by **aliasing the import** and
-leaving the rest of your code untouched:
-
-```python
-import morfeusz2_rs as morfeusz2          # the one line you change
-
-m = morfeusz2.Morfeusz(dict_name="sgjp", dict_path="/path/to/sgjp-dict-dir")
-print(m.analyse("Ala ma kota"))           # everything below is unchanged
-```
-
-To force it project-wide without touching each file, alias it once at startup
-(e.g. `import sys, morfeusz2_rs; sys.modules["morfeusz2"] = morfeusz2_rs`) so that
-existing `import morfeusz2` statements resolve to the Rust module.
-
-`analyse()` releases the GIL during the (pure-Rust) analysis, so multiple Python
-threads — each with its own `Morfeusz` — run concurrently. For batch work,
-**`analyse_many(texts)`** fans the analysis across a work-stealing pool with the
-GIL released (each worker forks its own analyzer: shared dictionary, private
-decode cache) and returns one analysis list per text, in input order,
-byte-identical to a serial `analyse()` loop. On a **GIL** interpreter it is
-**~2.3–3.1× faster** (the returned Python objects are still built serially under
-the GIL, whereas the CLI writes plain text). On a **free-threaded** interpreter
-(CPython 3.14t) the result objects are built on the workers too, so object
-construction parallelizes and it reaches **~6.5×** (c4pl 50k: serial loop 3.0s →
-0.46s). Verified by `tests/diff_corpus/py_parallel_check.py` on both builds.
-
-### Reproduce
-
-The differential checks compare against the **original C++ Morfeusz**, which is
-not part of this Rust-only repo. Build it separately from the upstream source
-and place (or symlink) its `morfeusz_analyzer` / `morfeusz_generator` binaries
-under `build-cpp-ref-O2/` at this repo's root (the diff tooling looks there);
-`cargo build`/`cargo test` and the per-call benchmarks do not need it.
+Build the Rust CLI as above. Build the original C++ tools separately and
+put `morfeusz_analyzer` and `morfeusz_generator` in `build-cpp-ref-O2/`.
+Put both SGJP files in `/tmp/bench/`. The download script writes large
+corpora there. Its Wikipedia output is called `wiki.txt`, labeled `wiki_pl`
+in the historical tables.
 
 ```sh
-python3 morfeusz-rs/tests/diff_corpus/download_corpora.py   # corpora -> /tmp/bench
-bash   morfeusz-rs/tests/diff_corpus/pgo_build.sh           # PGO+mimalloc CLI
-bash   morfeusz-rs/tests/diff_corpus/corpora_diff.sh        # byte-identity vs C++ (RUST_THREADS=0 for all cores)
-/tmp/morf-builder-venv/bin/python \
-       morfeusz-rs/tests/diff_corpus/py_parallel_check.py   # analyse_many() correctness + throughput
+uv run --with huggingface-hub --with pyarrow python morfeusz-rs/tests/diff_corpus/download_corpora.py
+bash morfeusz-rs/tests/diff_corpus/corpora_diff.sh /tmp/bench nkjp msmarco c4pl wiki
+RUST_THREADS=0 bash morfeusz-rs/tests/diff_corpus/corpora_diff.sh /tmp/bench nkjp msmarco c4pl wiki
 ```
 
-## Python wheel
+Check that downloads succeeded and every requested row has a nonzero count.
+The script can skip missing inputs. The [PGO build script](morfeusz-rs/tests/diff_corpus/pgo_build.sh)
+is an optional step for performance comparisons. Review its local paths and
+training inputs first, including `/tmp/bench/pgo_train.txt` and `/tmp/pgo`.
 
-Prebuilt wheels for Linux (x86_64/aarch64), macOS (Intel/Apple Silicon) and
-Windows are attached to every
-[GitHub Release](https://github.com/gulldan/morfeusz-rs/releases) — download the
-one for your platform and `pip install` it. To build it yourself:
+## Attribution and licensing
 
-The `morfeusz2_rs` extension (crate `python/`) is built with
-[maturin](https://www.maturin.rs/). One forward-compatible **abi3** wheel covers
-CPython 3.9+; free-threaded interpreters get their own version-specific wheel
-automatically.
+The original algorithm, tagset and dictionaries are the work of SGJP
+(*Zespół Słownika gramatycznego języka polskiego*) and IPI PAN.
+[Upstream source](http://git.nlp.ipipan.waw.pl/SGJP/Morfeusz) ·
+[GitHub mirror](https://github.com/sgjp/morfeusz). This independent port
+has no affiliation with or endorsement from SGJP.
 
-```sh
-pip install maturin
-
-# Build a release wheel  ->  target/wheels/morfeusz2_rs-*.whl
-maturin build --release -m python/Cargo.toml
-pip install target/wheels/morfeusz2_rs-*.whl
-
-# ...or develop-install (editable) into the ACTIVE virtualenv
-cd python && maturin develop --release
-```
-
-Since `python/pyproject.toml` declares maturin as the build backend, plain
-PEP 517 works too: `pip install ./python` (or `pip wheel ./python`).
-
-**Free-threaded (no-GIL) CPython 3.14t** — build against the free-threaded
-interpreter and maturin emits a version-specific `cp314t` wheel (abi3 is
-auto-disabled there), which enables the parallel object-building path in
-`analyse_many`:
-
-```sh
-python3.14t -m venv .venv-ft && . .venv-ft/bin/activate
-pip install maturin
-maturin build --release -m python/Cargo.toml   # -> ...-cp314-cp314t-*.whl
-```
-
-Smoke test the installed module:
-
-```python
-import morfeusz2_rs as morfeusz2
-m = morfeusz2.Morfeusz(dict_name="sgjp", dict_path="/path/to/sgjp-dict-dir")
-print(m.analyse("Ala ma kota"))
-```
-
-## Layout
-
-- `morfeusz-rs`: Rust core API and implementation.
-- `capi`: C ABI compatibility crate exposing the legacy `libmorfeusz2`
-  library name plus `include/morfeusz2_c.h`; it also ships
-  `include/morfeusz2.h`, a C++11 source-compatibility wrapper over the C ABI
-  for legacy enums, `MorphInterpretation`, instance creation, vector and
-  iterator analysis, generation, id resolver lookups, dictionary metadata, and
-  the core option setters/getters. The wrapper also exposes the legacy
-  `Morfeusz::dictionarySearchPaths` list, initializes it to `.`, and syncs it
-  into Rust dictionary lookup before instance creation and dictionary switches.
-- `cli`: Rust `morfeusz_analyzer` and `morfeusz_generator` binaries.
-- `python`: PyO3 extension module named `morfeusz2`.
-- `service`: JSONL stdin/stdout service adapter over the Rust `Engine`.
+The dictionaries retain their own SGJP licenses. This repository's
+[License.txt](License.txt) contains a placeholder. Confirm the terms of use
+for the Rust port before redistributing it.
