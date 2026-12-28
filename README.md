@@ -15,6 +15,9 @@ outputs matched byte for byte. The scope and performance costs are below.
 
 [CLI tests](cli/tests/cli_smoke.rs) · [Python bindings](python/README.md) · [Corpus comparison](morfeusz-rs/tests/diff_corpus/corpora_diff.sh)
 
+I [cached dictionary settings and simplified word lookups](https://github.com/gulldan/morfeusz-rs/commit/4ad438f88a4e498d66242cc1f29f5fd90aaf546a)
+to avoid repeating the same work for every token.
+
 ## Try the CLI with an included test dictionary
 
 Use a stable Rust toolchain and a native C build toolchain. This test builds
